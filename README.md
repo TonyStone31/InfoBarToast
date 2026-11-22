@@ -39,6 +39,12 @@ form. They get that control's width and move with it when the window or a
 splitter moves. `Edge` is `ieTop` or `ieBottom`. While shown they cover that
 edge of the control; other controls are not moved.
 
+To make room for the bars instead, put them on a panel of their own and give
+that panel `StripsHeight` in `OnChange`. `OnChange` comes once a strip has
+come, gone or changed its height, after the layout is done. `FocusAnswer`
+gives the keyboard to the first button of a message, by its key or the
+newest one up, and returns False when it cannot yet.
+
 ## TToast
 
 ```pascal

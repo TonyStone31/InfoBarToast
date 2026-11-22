@@ -24,9 +24,11 @@ type
   TRecorder = class
     Answers: TStringList;
     Actions: integer;
+    Changes: integer;
     LastKey: string;
     procedure Answered(Sender: TObject; const Key: string; Answer: TModalResult);
     procedure Acted(Sender: TObject);
+    procedure Changed(Sender: TObject);
   end;
 
 var
@@ -46,6 +48,22 @@ var
   procedure TRecorder.Acted(Sender: TObject);
   begin
     Inc(Actions);
+  end;
+
+  procedure TRecorder.Changed(Sender: TObject);
+  begin
+    Inc(Changes);
+  end;
+
+  // The heights of the visible info bar strips, added up.
+  function StripHeights: integer;
+  var
+    I: integer;
+  begin
+    Result := 0;
+    for I := 0 to Form.ControlCount - 1 do
+      if (Form.Controls[I].ClassName = 'TInfoBarStrip') and Form.Controls[I].Visible then
+        Inc(Result, Form.Controls[I].Height);
   end;
 
   procedure Settle(Ms: integer = 300);
@@ -158,6 +176,7 @@ begin
   Memo.Parent := Form;
   Bar := TInfoBar.Create(Form);
   Bar.OnAnswer := @Rec.Answered;
+  Bar.OnChange := @Rec.Changed;
   Popup := TToast.Create(Form);
   Popup.OnAction := @Rec.Acted;
   Form.Show;
@@ -247,12 +266,30 @@ begin
   // several stack, errors first, oldest first among the rest
   Bar.Control := nil;
   Bar.Edge := ieTop;
+  Settle;
+  Rec.Changes := 0;
   Bar.Show('First.', mtInformation, [mbOK], 'one');
   Bar.Show('Second.', mtInformation, [mbYes], 'two');
   Bar.Show('Broken.', mtError, [mbRetry], 'three');
+  Check('OnChange waits for the layout', Rec.Changes = 0, IntToStr(Rec.Changes));
   Settle;
   Check('three stack, the error on top', Strips = 'Retry|OK|Yes|', Strips);
   Check('Count is three', Bar.Count = 3, IntToStr(Bar.Count));
+  Check('three shown in a row bring one OnChange', Rec.Changes = 1, IntToStr(Rec.Changes));
+  Check('StripsHeight is the three strips', (Bar.StripsHeight > 0) and (Bar.StripsHeight = StripHeights),
+    Format('%d vs %d', [Bar.StripsHeight, StripHeights]));
+  // the keyboard to an answer: by key, or the newest message
+  Memo.SetFocus;
+  Settle;
+  if not Memo.Focused then WriteLn('skip  FocusAnswer: this session cannot take the keyboard focus')
+  else
+  begin
+    Check('FocusAnswer by key', Bar.FocusAnswer('one') and (Screen.ActiveControl is TButton) and (Screen.ActiveControl.Caption = 'OK'));
+    Settle(50);
+    Check('FocusAnswer takes the newest', Bar.FocusAnswer and (Screen.ActiveControl is TButton) and (Screen.ActiveControl.Caption = 'Retry'));
+    Settle(50);
+  end;
+  Check('FocusAnswer of a key not up is False', not Bar.FocusAnswer('none'));
   // the same key again replaces, it does not add
   Bar.Show('First, said again.', mtInformation, [mbOK], 'one');
   Settle;
@@ -262,12 +299,17 @@ begin
   Check('answered with its key', Rec.LastKey = 'three', Rec.LastKey);
   Check('two left', Strips = 'OK|Yes|', Strips);
   // taken back without an answer
+  Rec.Changes := 0;
   Bar.Hide('one');
   Settle;
   Check('Hide by key', not Bar.Has('one') and (Strips = 'Yes|'), Strips);
+  Check('one taken away brings OnChange', Rec.Changes = 1, IntToStr(Rec.Changes));
+  Rec.Changes := 0;
   Bar.Hide;
   Settle;
   Check('Hide takes them all', Bar.Count = 0, IntToStr(Bar.Count));
+  Check('and says so in OnChange, with no height left', (Rec.Changes = 1) and (Bar.StripsHeight = 0),
+    Format('%d, %d', [Rec.Changes, Bar.StripsHeight]));
   Bar.ShowQuestion('Load the changed document?', mtWarning,
     [mrYes, '&Reload', mrNo, '&Keep mine'], 'reload');
   Settle;
@@ -275,8 +317,7 @@ begin
     [mrYes, '&Reload latest', mrNo, '&Keep mine'], 'reload');
   Settle;
   Check('replacing a two-button question keeps one message', Bar.Count = 1, IntToStr(Bar.Count));
-  Check('replacement refreshes both captions', (Button('Reload latest') <> nil) and
-    (Button('Keep mine') <> nil));
+  Check('replacement refreshes both captions', (Button('Reload latest') <> nil) and (Button('Keep mine') <> nil));
   Bar.Hide('reload');
   Settle;
   // one at a time: the others wait, counted on the strip

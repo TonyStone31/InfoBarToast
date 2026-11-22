@@ -43,7 +43,9 @@ type
     FPending: TStringList; // answers not yet handed on: the key, the answer as its object
     FShowCloseButton: boolean;
     FText: string;
+    FChangeQueued: boolean;
     FOnAnswer: TInfoBarAnswerEvent;
+    FOnChange: TNotifyEvent;
     function GetCount: integer;
     function GetShowing: boolean;
     function IndexOfKey(const AKey: string): integer;
@@ -54,10 +56,13 @@ type
     procedure Remove(Index: integer);
     procedure Relayout;
     procedure AnswerLater(Data: PtrInt);
+    procedure Changed;
+    procedure ChangedLater(Data: PtrInt);
   protected
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
     function AccentColor(AKind: TMsgDlgType): TColor; virtual;
     procedure DoAnswer(const AKey: string; Answer: TModalResult); virtual;
+    procedure DoChange; virtual;
   public
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
@@ -75,6 +80,13 @@ type
     // Messages up and waiting.
     property Count: integer read GetCount;
     property Showing: boolean read GetShowing;
+    // The height the strips take together, 0 when none is up.  A panel
+    // that makes room for them can take this height in OnChange.
+    function StripsHeight: integer;
+    // Gives the keyboard to the first button of the message with this key,
+    // or of the newest message up that has buttons.  False when there is
+    // none or it cannot take the focus yet (try again in OnChange).
+    function FocusAnswer(const AKey: string = ''): boolean;
     // Used by the strips.
     procedure Answered(Msg: TObject; Answer: TModalResult);
   published
@@ -96,6 +108,9 @@ type
     // (mrNone), which leaves it up as a dialog would.  It comes after the
     // click is over, so it may show a modal dialog.
     property OnAnswer: TInfoBarAnswerEvent read FOnAnswer write FOnAnswer;
+    // A strip came, went or changed its height.  It comes once, after the
+    // layout is done, so StripsHeight is the final height.
+    property OnChange: TNotifyEvent read FOnChange write FOnChange;
   end;
 
 implementation
@@ -364,7 +379,9 @@ end;
 
 procedure TInfoBarStrip.UpdateHeight;
 begin
-  if Height <> NeededHeight then Height := NeededHeight;
+  if Height = NeededHeight then Exit;
+  Height := NeededHeight;
+  FBar.Changed;
 end;
 
 // The children placed by hand, as TCustomFlowPanel does: the close button
@@ -731,12 +748,14 @@ begin
     S.BringToFront;
     Prev := Msg.Strip;
   end;
+  Changed;
 end;
 
 procedure TInfoBar.Hide;
 begin
   while FMessages.Count > 0 do
     Remove(FMessages.Count - 1);
+  Changed;
 end;
 
 procedure TInfoBar.Hide(const AKey: string);
@@ -791,6 +810,61 @@ end;
 procedure TInfoBar.DoAnswer(const AKey: string; Answer: TModalResult);
 begin
   if Assigned(FOnAnswer) then FOnAnswer(Self, AKey, Answer);
+end;
+
+function TInfoBar.StripsHeight: integer;
+var
+  I: integer;
+  Msg: TInfoBarMessage;
+begin
+  Result := 0;
+  for I := 0 to FMessages.Count - 1 do
+  begin
+    Msg := TInfoBarMessage(FMessages[I]);
+    if (Msg.Strip <> nil) and Msg.Strip.Visible then Inc(Result, Msg.Strip.Height);
+  end;
+end;
+
+function TInfoBar.FocusAnswer(const AKey: string): boolean;
+var
+  I: integer;
+  Msg, Found: TInfoBarMessage;
+begin
+  Result := False;
+  Found := nil;
+  for I := 0 to FMessages.Count - 1 do
+  begin
+    Msg := TInfoBarMessage(FMessages[I]);
+    if (Msg.Strip = nil) or not Msg.Strip.Visible or (Length(Msg.Strip.FButtonControls) = 0) then Continue;
+    if AKey <> '' then
+    begin
+      if Msg.Key = AKey then Found := Msg;
+    end
+    else if (Found = nil) or (Msg.Seq > Found.Seq) then
+      Found := Msg;
+  end;
+  if (Found = nil) or not Found.Strip.FButtonControls[0].CanFocus then Exit;
+  Found.Strip.FButtonControls[0].SetFocus;
+  Result := True;
+end;
+
+// Many changes in a row bring one OnChange, once the strips are placed.
+procedure TInfoBar.Changed;
+begin
+  if FChangeQueued or not Assigned(FOnChange) or (csDestroying in ComponentState) then Exit;
+  FChangeQueued := True;
+  Application.QueueAsyncCall(@ChangedLater, 0);
+end;
+
+procedure TInfoBar.ChangedLater(Data: PtrInt);
+begin
+  FChangeQueued := False;
+  DoChange;
+end;
+
+procedure TInfoBar.DoChange;
+begin
+  if Assigned(FOnChange) then FOnChange(Self);
 end;
 
 end.
