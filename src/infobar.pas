@@ -786,8 +786,8 @@ begin
     Remove(I);
     Relayout;
     if HadFocus then
-      if (FFocus <> nil) and FFocus.CanFocus then FFocus.SetFocus
-      else if (FControl is TWinControl) and TWinControl(FControl).CanFocus then TWinControl(FControl).SetFocus;
+      if (FFocus <> nil) and FFocus.CanSetFocus then FFocus.SetFocus
+      else if (FControl is TWinControl) and TWinControl(FControl).CanSetFocus then TWinControl(FControl).SetFocus;
   end;
   // Not from inside the click: a modal dialog in OnAnswer lets the strip be
   // freed, and GTK3 still has the mouse-up to deliver to its button.
